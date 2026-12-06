@@ -51,7 +51,7 @@ jobs:
           ./tachyon/target/release/tachyon-ssg-cli build \
             --input ./documentation \
             --output ./site \
-            --base-url "https://wyattau.github.io/Tachyon"
+            --base-url "https://tachyon.wyattau.com"
 
       - name: Copy landing page
         run: cp docs/index.html ./site/index.html
