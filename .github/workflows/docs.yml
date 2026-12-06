@@ -26,19 +26,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Add llms.txt and robots.txt
+        run: |
+          printf '%s\n' "# Tachyon" "" "> JIT documentation server and internal developer portal. Part of the WyattAu estate." \
+            "## Docs" "" "- [Tachyon site](https://tachyon.wyattau.com/)" "- [Source](https://github.com/WyattAu/Tachyon)" \
+            "- [Wyatt's Notes hub](https://wyattsnotes.wyattau.com/)" "- [Estate tools](https://tools.wyattau.com/)" > ./site/llms.txt
+          printf '%s\n' "User-agent: *" "Allow: /" > ./site/robots.txt
       - name: Checkout repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
-      - name: Checkout cryptkit (workspace path dependency)
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with:
-          repository: WyattAu/cryptkit
-          path: cryptkit-tmp
-
-      - name: Place cryptkit for workspace resolution
+      - name: Checkout estate path dependencies
+        # The workspace manifests reference sibling estate repos by relative
+        # path (../../cryptkit etc.). Clone them next to the workspace root
+        # so cargo can resolve every path dependency in CI.
         run: |
-          mkdir -p ../cryptkit
-          cp -a cryptkit-tmp/. ../cryptkit/
+          for crate in cryptkit salting media-kit tokenkit; do
+            git clone --depth 1 "https://github.com/WyattAu/$crate.git" "../$crate"
+          done
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
