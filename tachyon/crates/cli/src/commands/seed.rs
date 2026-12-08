@@ -5,6 +5,7 @@ use rand::prelude::*;
 use rand::rngs::StdRng;
 use serde_json::json;
 use std::time::Instant;
+use tachyon_humanize::format_size;
 
 const SEED: u64 = 42;
 
@@ -1764,7 +1765,7 @@ async fn execute_stats_async(database_url: &str) -> CliResult<()> {
                 .await
                 .unwrap_or_default();
 
-        let size_str = format_size(size as u64);
+        let size_str = format_size(size);
         println!("{:<25} {:>12} {:>18}", table, count, size_str);
     }
 
@@ -1784,25 +1785,11 @@ async fn execute_stats_async(database_url: &str) -> CliResult<()> {
         "{:<25} {:>12} {:>18}",
         "TOTAL",
         total_rows.unwrap_or(0),
-        total_size.map_or("-".to_string(), |s| format_size(s as u64)),
+        total_size.map_or("-".to_string(), |s| format_size(s)),
     );
     println!();
 
     Ok(())
-}
-
-fn format_size(bytes: u64) -> String {
-    if bytes == 0 {
-        return "0 B".to_string();
-    }
-    const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB"];
-    let mut size = bytes as f64;
-    let mut unit_idx = 0;
-    while size >= 1024.0 && unit_idx < UNITS.len() - 1 {
-        size /= 1024.0;
-        unit_idx += 1;
-    }
-    format!("{:.1} {}", size, UNITS[unit_idx])
 }
 
 // ============================================================================
@@ -1972,11 +1959,9 @@ mod tests {
 
     #[test]
     fn test_format_size() {
-        assert_eq!(format_size(0), "0 B");
-        assert_eq!(format_size(500), "500.0 B");
+        // format_size itself is tested in the tachyon-humanize crate; keep a
+        // smoke check that the re-export is wired up.
         assert_eq!(format_size(1024), "1.0 KB");
-        assert_eq!(format_size(1048576), "1.0 MB");
-        assert_eq!(format_size(1073741824), "1.0 GB");
     }
 
     #[test]

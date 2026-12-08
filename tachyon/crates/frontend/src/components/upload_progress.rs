@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use leptos::prelude::*;
+use tachyon_humanize::format_size;
 
 #[derive(Debug, Clone)]
 pub struct UploadItem {
@@ -63,7 +64,7 @@ pub fn UploadProgress(uploads: Signal<Vec<UploadItem>>) -> impl IntoView {
                             <div class="flex-1 min-w-0">
                                 <div class="text-sm font-medium truncate">{filename}</div>
                                 <div class=format!("text-xs text-gray-500 {} — {}", status_class, item.status.label())>
-                                    {format_size(item.size)}
+                                    {format_size(item.size as i64)}
                                 </div>
                                 <Show when=move || is_uploading>
                                     <div class="mt-1 w-full bg-gray-200 dark:bg-gray-700 rounded-full h-1.5">
@@ -95,17 +96,5 @@ pub fn UploadProgress(uploads: Signal<Vec<UploadItem>>) -> impl IntoView {
                 }}
             </For>
         </div>
-    }
-}
-
-fn format_size(bytes: f64) -> String {
-    if bytes < 1024.0 {
-        format!("{} B", bytes)
-    } else if bytes < 1024.0 * 1024.0 {
-        format!("{:.1} KB", bytes / 1024.0)
-    } else if bytes < 1024.0 * 1024.0 * 1024.0 {
-        format!("{:.1} MB", bytes / (1024.0 * 1024.0))
-    } else {
-        format!("{:.1} GB", bytes / (1024.0 * 1024.0 * 1024.0))
     }
 }

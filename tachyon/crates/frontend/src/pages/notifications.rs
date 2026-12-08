@@ -1,31 +1,10 @@
 // Notifications Page
 // Dedicated notification center with full list, mark-read, and clickable links
 
-use leptos::prelude::*;
 use crate::api::ApiClient;
 use crate::types::Notification;
-
-/// Format a timestamp into a human-readable relative time string.
-fn format_notification_time(timestamp: &str) -> String {
-    let dt = chrono::DateTime::parse_from_rfc3339(timestamp);
-    let Ok(past) = dt else {
-        return timestamp.split('T').next().unwrap_or("Unknown").to_string();
-    };
-    let now = chrono::Utc::now();
-    let duration = now.signed_duration_since(past.with_timezone(&chrono::Utc));
-
-    if duration.num_seconds() < 60 {
-        "just now".to_string()
-    } else if duration.num_minutes() < 60 {
-        format!("{}m ago", duration.num_minutes())
-    } else if duration.num_hours() < 24 {
-        format!("{}h ago", duration.num_hours())
-    } else if duration.num_days() < 7 {
-        format!("{}d ago", duration.num_days())
-    } else {
-        past.format("%b %d, %Y").to_string()
-    }
-}
+use leptos::prelude::*;
+use tachyon_humanize::format_relative_time;
 
 /// Notifications page component
 #[component]
@@ -167,7 +146,7 @@ pub fn NotificationsPage() -> impl IntoView {
                                         let title = n.title.clone();
                                         let body = n.body.clone().unwrap_or_default();
                                         let link = n.link.clone();
-                                        let time = format_notification_time(&n.created_at);
+                                        let time = format_relative_time(&n.created_at);
                                         let is_read = n.read;
                                         let ntype = n.notification_type.clone();
                                         let on_mark = on_mark_read.clone();
