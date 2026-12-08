@@ -93,6 +93,10 @@ metrics-exporter-prometheus = "0.18"
 # Redis
 deadpool-redis = "0.18"
 
+# Rate limiting (estate throttle-kit; ported from the hand-rolled
+# middleware/rate_limit.rs engine)
+throttle-kit = { version = "3.1", features = ["token-bucket", "token-bucket-redis"] }
+
 # Async trait support
 async-trait = "0.1"
 

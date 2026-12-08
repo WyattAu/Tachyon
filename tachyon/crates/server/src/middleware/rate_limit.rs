@@ -2,20 +2,27 @@
 // Supports per-IP and per-user rate limiting with Redis backend for distributed systems
 
 use axum::{
-    Json,
     extract::{Request, State},
     http::{HeaderMap, StatusCode, Uri},
     middleware::Next,
     response::{IntoResponse, Response},
+    Json,
 };
 use dashmap::DashMap;
-use deadpool_redis::{Pool as RedisPool, Runtime, redis::AsyncCommands};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tracing::warn;
+
+// Engine ported to the estate's throttle-kit crate (3.1): the token-bucket
+// decision loops (in-memory + Redis fixed window) below delegate to it.
+// `TokenBucket` is throttle-kit's public-field bucket state, kept under the
+// historical name for the call sites and unit tests in this module.
+use throttle_kit::{
+    RateLimitResult, RedisWindowBackend, TokenBucketBackend, TokenBucketState as TokenBucket,
+};
 
 static LAST_CLEANUP: AtomicU64 = AtomicU64::new(0);
 
@@ -84,51 +91,8 @@ impl RateLimit {
     }
 }
 
-#[derive(Debug, Clone)]
-struct TokenBucket {
-    tokens: f64,
-    max_tokens: f64,
-    refill_rate: f64,
-    last_refill: Instant,
-}
-
-impl TokenBucket {
-    fn new(max_tokens: u32, window_secs: u64) -> Self {
-        let refill_rate = max_tokens as f64 / window_secs as f64;
-        Self {
-            tokens: max_tokens as f64,
-            max_tokens: max_tokens as f64,
-            refill_rate,
-            last_refill: Instant::now(),
-        }
-    }
-
-    fn try_consume(&mut self, tokens: f64) -> bool {
-        self.refill();
-        if self.tokens >= tokens {
-            self.tokens -= tokens;
-            true
-        } else {
-            false
-        }
-    }
-
-    fn refill(&mut self) {
-        let now = Instant::now();
-        let elapsed = now.duration_since(self.last_refill).as_secs_f64();
-        self.tokens = (self.tokens + elapsed * self.refill_rate).min(self.max_tokens);
-        self.last_refill = now;
-    }
-
-    fn time_to_next_token(&self) -> Duration {
-        if self.tokens >= 1.0 {
-            Duration::ZERO
-        } else {
-            let needed = 1.0 - self.tokens;
-            Duration::from_secs_f64(needed / self.refill_rate)
-        }
-    }
-}
+// `TokenBucket` now lives in throttle-kit (see the module-head note); the
+// struct definition and its refill/consume math were deleted in the port.
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
 pub enum RateLimitKey {
@@ -152,17 +116,18 @@ impl RateLimitKey {
 }
 
 fn extract_client_ip(headers: &HeaderMap) -> String {
-    if let Some(forwarded) = headers.get("x-forwarded-for")
-        && let Ok(forwarded_str) = forwarded.to_str()
-        && let Some(first_ip) = forwarded_str.split(',').next()
-    {
-        return first_ip.trim().to_string();
+    if let Some(forwarded) = headers.get("x-forwarded-for") {
+        if let Ok(forwarded_str) = forwarded.to_str() {
+            if let Some(first_ip) = forwarded_str.split(',').next() {
+                return first_ip.trim().to_string();
+            }
+        }
     }
 
-    if let Some(real_ip) = headers.get("x-real-ip")
-        && let Ok(ip_str) = real_ip.to_str()
-    {
-        return ip_str.to_string();
+    if let Some(real_ip) = headers.get("x-real-ip") {
+        if let Ok(ip_str) = real_ip.to_str() {
+            return ip_str.to_string();
+        }
     }
 
     "unknown".to_string()
@@ -178,112 +143,78 @@ pub struct RateLimitInfo {
 
 #[derive(Debug)]
 struct InMemoryStore {
-    buckets: dashmap::DashMap<String, TokenBucket>,
+    backend: TokenBucketBackend,
 }
 
 impl InMemoryStore {
     fn new() -> Self {
         Self {
-            buckets: dashmap::DashMap::new(),
+            backend: TokenBucketBackend::new(),
         }
     }
 
     fn cleanup(&self, window_secs: u64) {
-        let cutoff = Instant::now() - Duration::from_secs(window_secs * 2);
-        self.buckets
-            .retain(|_, bucket| bucket.last_refill >= cutoff);
+        self.backend.sweep(window_secs);
     }
 
     async fn check_rate_limit(&self, key: &str, limit: RateLimit) -> Result<RateLimitInfo, ()> {
-        let mut bucket = self
-            .buckets
-            .entry(key.to_string())
-            .or_insert_with(|| TokenBucket::new(limit.max_requests, limit.window_secs));
+        let result = self
+            .backend
+            .check_rate_limit(key, limit.max_requests, limit.window_secs);
+        Ok(info_from_result(result))
+    }
+}
 
-        if bucket.try_consume(1.0) {
-            let remaining = bucket.tokens.floor() as u32;
-            let reset = bucket.time_to_next_token().as_secs();
-
-            Ok(RateLimitInfo {
-                limit: limit.max_requests,
-                remaining,
-                reset,
-                retry_after: None,
-            })
-        } else {
-            let retry_after = bucket.time_to_next_token().as_secs();
-
-            Ok(RateLimitInfo {
-                limit: limit.max_requests,
-                remaining: 0,
-                reset: retry_after,
-                retry_after: Some(retry_after),
-            })
-        }
+/// Map a throttle-kit decision onto this module's header-grade info.
+///
+/// `reset` mirrors the original math exactly: on allow it is the time to
+/// the next whole token (in-memory) or to the window boundary (Redis);
+/// on deny it equals `retry_after`.
+fn info_from_result(result: RateLimitResult) -> RateLimitInfo {
+    RateLimitInfo {
+        limit: result.limit as u32,
+        remaining: result.remaining as u32,
+        reset: result
+            .reset_at
+            .saturating_duration_since(Instant::now())
+            .as_secs(),
+        retry_after: result.retry_after.map(|d| d.as_secs()),
     }
 }
 
 #[derive(Debug)]
 struct RedisStore {
-    pool: RedisPool,
+    client: deadpool_redis::redis::Client,
+    backend: tokio::sync::Mutex<Option<RedisWindowBackend>>,
 }
 
 impl RedisStore {
-    fn new(redis_url: &str) -> Result<Self, deadpool_redis::CreatePoolError> {
-        let cfg = deadpool_redis::Config::from_url(redis_url);
-        let pool = cfg.create_pool(Some(Runtime::Tokio1))?;
-        Ok(Self { pool })
+    fn new(redis_url: &str) -> Result<Self, ()> {
+        // Validate the URL up front (the deadpool pool construction used to
+        // do this synchronously; a bad URL still falls back to in-memory).
+        let client = deadpool_redis::redis::Client::open(redis_url).map_err(|_| ())?;
+        Ok(Self {
+            client,
+            backend: tokio::sync::Mutex::new(None),
+        })
     }
 
     async fn check_rate_limit(&self, key: &str, limit: RateLimit) -> Result<RateLimitInfo, ()> {
-        let window_start = (std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or(std::time::Duration::ZERO)
-            .as_secs()
-            / limit.window_secs)
-            * limit.window_secs;
-        let redis_key = format!("rate_limit:{}:{}", key, window_start);
-        let ttl = limit.window_secs as i64;
-
-        let mut conn = self.pool.get().await.map_err(|_| ())?;
-
-        let count: i64 = conn.incr(&redis_key, 1).await.map_err(|_| ())?;
-
-        if count == 1 {
-            let _: () = conn.expire(&redis_key, ttl).await.map_err(|_| ())?;
+        let mut guard = self.backend.lock().await;
+        if guard.is_none() {
+            match RedisWindowBackend::from_client(self.client.clone()).await {
+                Ok(backend) => *guard = Some(backend),
+                Err(_) => return Err(()),
+            }
         }
-
-        let remaining = if count > limit.max_requests as i64 {
-            0
-        } else {
-            limit.max_requests as i64 - count
+        let Some(backend) = guard.as_ref() else {
+            return Err(());
         };
-
-        if count <= limit.max_requests as i64 {
-            let now_secs = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or(std::time::Duration::ZERO)
-                .as_secs();
-            let reset = limit.window_secs - (now_secs - window_start);
-            Ok(RateLimitInfo {
-                limit: limit.max_requests,
-                remaining: remaining as u32,
-                reset,
-                retry_after: None,
-            })
-        } else {
-            let now_secs = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or(std::time::Duration::ZERO)
-                .as_secs();
-            let retry_after = limit.window_secs - (now_secs - window_start);
-            Ok(RateLimitInfo {
-                limit: limit.max_requests,
-                remaining: 0,
-                reset: retry_after,
-                retry_after: Some(retry_after),
-            })
-        }
+        let result = backend
+            .check_rate_limit(key, limit.max_requests, limit.window_secs)
+            .await
+            .map_err(|_| ())?;
+        Ok(info_from_result(result))
     }
 }
 
@@ -300,7 +231,7 @@ impl RateLimitStore {
         RateLimitStore::InMemory(Arc::new(InMemoryStore::new()))
     }
 
-    pub fn redis(redis_url: &str) -> Result<Self, deadpool_redis::CreatePoolError> {
+    pub fn redis(redis_url: &str) -> Result<Self, ()> {
         Ok(RateLimitStore::Redis(Arc::new(RedisStore::new(redis_url)?)))
     }
 
@@ -323,10 +254,9 @@ impl RateLimitState {
         let store = if let Some(redis_url) = &config.redis_url {
             match RateLimitStore::redis(redis_url) {
                 Ok(store) => store,
-                Err(e) => {
+                Err(()) => {
                     tracing::warn!(
-                        "Failed to create Redis rate limiter pool: {}, falling back to in-memory",
-                        e
+                        "Failed to create Redis rate limiter pool (invalid URL), falling back to in-memory"
                     );
                     RateLimitStore::in_memory()
                 }
@@ -683,11 +613,11 @@ impl UserRateLimiter {
         overrides.insert("/health".to_string(), RateLimit::new(1000, 60));
         overrides.insert("/ready".to_string(), RateLimit::new(1000, 60));
 
-        if let Ok(json_str) = std::env::var("TACHYON_RATE_LIMIT_ENDPOINTS")
-            && let Ok(parsed) = serde_json::from_str::<EndpointRateLimitsJson>(&json_str)
-        {
-            for (path, cfg) in parsed {
-                overrides.insert(path, RateLimit::new(cfg.max, cfg.window));
+        if let Ok(json_str) = std::env::var("TACHYON_RATE_LIMIT_ENDPOINTS") {
+            if let Ok(parsed) = serde_json::from_str::<EndpointRateLimitsJson>(&json_str) {
+                for (path, cfg) in parsed {
+                    overrides.insert(path, RateLimit::new(cfg.max, cfg.window));
+                }
             }
         }
 
@@ -888,13 +818,13 @@ impl EndpointRateLimits {
 
     pub fn from_env() -> Self {
         let mut limits = Self::with_defaults();
-        if let Ok(json_str) = std::env::var("TACHYON_RATE_LIMIT_ENDPOINTS")
-            && let Ok(parsed) = serde_json::from_str::<EndpointRateLimitsJson>(&json_str)
-        {
-            for (path, cfg) in parsed {
-                limits
-                    .limits
-                    .insert(path, RateLimit::new(cfg.max, cfg.window));
+        if let Ok(json_str) = std::env::var("TACHYON_RATE_LIMIT_ENDPOINTS") {
+            if let Ok(parsed) = serde_json::from_str::<EndpointRateLimitsJson>(&json_str) {
+                for (path, cfg) in parsed {
+                    limits
+                        .limits
+                        .insert(path, RateLimit::new(cfg.max, cfg.window));
+                }
             }
         }
         limits
@@ -1204,11 +1134,9 @@ mod tests {
     #[test]
     fn test_endpoint_rate_limits_default_overrides() {
         let limiter = UserRateLimiter::new();
-        assert!(
-            limiter
-                .endpoint_overrides()
-                .contains_key("/api/v1/auth/login")
-        );
+        assert!(limiter
+            .endpoint_overrides()
+            .contains_key("/api/v1/auth/login"));
         assert!(limiter.endpoint_overrides().contains_key("/health"));
         assert!(limiter.endpoint_overrides().contains_key("/ready"));
     }
