@@ -3,25 +3,7 @@ use crate::types::{ActivityListResponse, Document};
 use chrono::Timelike;
 use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
-
-fn format_relative_time(ts: &str) -> String {
-    let dt = chrono::DateTime::parse_from_rfc3339(ts);
-    let Ok(past) = dt else {
-        return ts.split('T').next().unwrap_or("Unknown").to_string();
-    };
-    let dur = chrono::Utc::now().signed_duration_since(past.with_timezone(&chrono::Utc));
-    if dur.num_seconds() < 60 {
-        "just now".into()
-    } else if dur.num_minutes() < 60 {
-        format!("{}m ago", dur.num_minutes())
-    } else if dur.num_hours() < 24 {
-        format!("{}h ago", dur.num_hours())
-    } else if dur.num_days() < 7 {
-        format!("{}d ago", dur.num_days())
-    } else {
-        past.format("%b %d").to_string()
-    }
-}
+use tachyon_humanize::format_relative_time;
 
 fn status_class(s: &str) -> &'static str {
     match s.to_lowercase().as_str() {

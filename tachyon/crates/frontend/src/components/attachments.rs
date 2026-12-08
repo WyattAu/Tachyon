@@ -4,6 +4,7 @@ use crate::api::ApiClient;
 use crate::types::Attachment;
 use leptos::prelude::*;
 use std::sync::{Arc, Mutex};
+use tachyon_humanize::format_size;
 use wasm_bindgen_futures::spawn_local;
 
 #[component]
@@ -249,21 +250,5 @@ fn AttachmentList(
                 }.into_any()
             }
         })
-    }
-}
-
-fn format_size(bytes: i64) -> String {
-    const KB: i64 = 1024;
-    const MB: i64 = 1024 * KB;
-    const GB: i64 = 1024 * MB;
-
-    if bytes >= GB {
-        format!("{:.1} GB", bytes as f64 / GB as f64)
-    } else if bytes >= MB {
-        format!("{:.1} MB", bytes as f64 / MB as f64)
-    } else if bytes >= KB {
-        format!("{:.1} KB", bytes as f64 / KB as f64)
-    } else {
-        format!("{} B", bytes)
     }
 }

@@ -15,6 +15,7 @@ name = "tachyon"
 path = "src/main.rs"
 
 [dependencies]
+tachyon-humanize = { path = "../humanize" }
 # Workspace dependencies
 tachyon-core = { path = "../core" }
 tachyon-server = { path = "../server" }

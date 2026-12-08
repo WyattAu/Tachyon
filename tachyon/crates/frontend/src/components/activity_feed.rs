@@ -3,6 +3,7 @@
 use chrono::{DateTime, Utc};
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
+use tachyon_humanize::format_relative_time_dt;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ActivityType {
@@ -116,26 +117,6 @@ fn get_activity_color(activity_type: &ActivityType) -> &'static str {
     }
 }
 
-fn format_relative_time(timestamp: &DateTime<Utc>) -> String {
-    let now = Utc::now();
-    let duration = now.signed_duration_since(*timestamp);
-
-    if duration.num_seconds() < 60 {
-        "just now".to_string()
-    } else if duration.num_minutes() < 60 {
-        let mins = duration.num_minutes();
-        format!("{} minute{} ago", mins, if mins == 1 { "" } else { "s" })
-    } else if duration.num_hours() < 24 {
-        let hours = duration.num_hours();
-        format!("{} hour{} ago", hours, if hours == 1 { "" } else { "s" })
-    } else if duration.num_days() < 7 {
-        let days = duration.num_days();
-        format!("{} day{} ago", days, if days == 1 { "" } else { "s" })
-    } else {
-        timestamp.format("%b %d, %Y").to_string()
-    }
-}
-
 #[component]
 pub fn ActivityFeed(
     activities: Vec<Activity>,
@@ -234,7 +215,7 @@ fn FilterButton(
 fn ActivityItem(activity: Activity) -> impl IntoView {
     let icon = get_activity_icon(&activity.activity_type);
     let color_class = get_activity_color(&activity.activity_type);
-    let time_str = format_relative_time(&activity.timestamp);
+    let time_str = format_relative_time_dt(&activity.timestamp);
 
     view! {
         <div class="p-3 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
@@ -291,7 +272,7 @@ pub fn ActivityFeedCompact(
             <div class="divide-y divide-gray-100 dark:divide-gray-700">
                 {display_activities.into_iter().map(|activity| {
                     let icon = get_activity_icon(&activity.activity_type);
-                    let time_str = format_relative_time(&activity.timestamp);
+                    let time_str = format_relative_time_dt(&activity.timestamp);
 
                     view! {
                         <div class="px-4 py-2 flex items-center gap-2">

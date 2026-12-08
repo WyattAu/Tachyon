@@ -5,6 +5,7 @@ use crate::api::ApiClient;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::{Deserialize, Serialize};
+use tachyon_humanize::format_size;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnalyticsOverview {
@@ -104,18 +105,6 @@ async fn fetch_api_activity(days: i32) -> Result<ApiActivityResponse, String> {
         .get_api_activity(days)
         .await
         .map_err(|e| e.to_string())
-}
-
-fn format_bytes(bytes: i64) -> String {
-    if bytes < 1024 {
-        format!("{} B", bytes)
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else if bytes < 1024 * 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    } else {
-        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
-    }
 }
 
 fn format_number(n: i64) -> String {
@@ -281,7 +270,7 @@ pub fn AnalyticsPage() -> impl IntoView {
                             </div>
                             <div>
                                 <p class="text-sm text-gray-500 dark:text-gray-400">"Storage Used"</p>
-                                <p class="text-2xl font-bold text-gray-900 dark:text-white">{format_bytes(ov.storage_bytes)}</p>
+                                <p class="text-2xl font-bold text-gray-900 dark:text-white">{format_size(ov.storage_bytes)}</p>
                             </div>
                         </div>
                     </div>

@@ -2,6 +2,7 @@ use crate::api::ApiClient;
 use crate::components::drop_zone::{DropZone, DroppedFile};
 use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
+use tachyon_humanize::format_size;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
@@ -103,18 +104,6 @@ enum ImportStatus {
     Uploading,
     Complete { documents_imported: u32 },
     Error(String),
-}
-
-fn format_size(bytes: f64) -> String {
-    if bytes < 1024.0 {
-        format!("{} B", bytes)
-    } else if bytes < 1024.0 * 1024.0 {
-        format!("{:.1} KB", bytes / 1024.0)
-    } else if bytes < 1024.0 * 1024.0 * 1024.0 {
-        format!("{:.1} MB", bytes / (1024.0 * 1024.0))
-    } else {
-        format!("{:.1} GB", bytes / (1024.0 * 1024.0 * 1024.0))
-    }
 }
 
 fn step_circle_class(current: ImportStep, step: ImportStep, index: usize) -> String {
@@ -428,7 +417,7 @@ fn FileUploadStep(
                             </p>
                             <p class="text-xs text-blue-600 dark:text-blue-400">
                                 {move || {
-                                    uploaded_file.get().map(|f| format_size(f.size)).unwrap_or_default()
+                                    uploaded_file.get().map(|f| format_size(f.size as i64)).unwrap_or_default()
                                 }}
                             </p>
                         </div>

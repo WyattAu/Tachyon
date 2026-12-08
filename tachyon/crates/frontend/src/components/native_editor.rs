@@ -917,7 +917,9 @@ pub fn NativeEditor(
         let guard = bridge_alive.clone();
         let insert_clos =
             wasm_bindgen::closure::Closure::<dyn Fn(String)>::new(move |text: String| {
-                if !guard.load(std::sync::atomic::Ordering::SeqCst) { return; }
+                if !guard.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
                 let _ = editor_sig.try_update(|e| {
                     e.insert_text(&text);
                 });
@@ -933,7 +935,9 @@ pub fn NativeEditor(
         let render_tick2 = render_tick;
         let guard = bridge_alive.clone();
         let key_clos = wasm_bindgen::closure::Closure::<dyn Fn(String)>::new(move |key: String| {
-                if !guard.load(std::sync::atomic::Ordering::SeqCst) { return; }
+            if !guard.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
             let _ = editor_sig2.try_update(|e| match key.as_str() {
                 "Enter" => e.auto_indent_newline(),
                 "Backspace" => e.delete_backwards(),
@@ -980,7 +984,9 @@ pub fn NativeEditor(
         let rt_find_bridge = render_tick;
         let guard = bridge_alive.clone();
         let toggle_find_clos = wasm_bindgen::closure::Closure::<dyn Fn()>::new(move || {
-                if !guard.load(std::sync::atomic::Ordering::SeqCst) { return; }
+            if !guard.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
             let new_vis = !find_vis_bridge.get();
             set_find_bridge.set(new_vis);
             if new_vis {
@@ -1072,7 +1078,9 @@ pub fn NativeEditor(
         let guard = bridge_alive.clone();
         let find_clos =
             wasm_bindgen::closure::Closure::<dyn Fn(String)>::new(move |query: String| {
-                if !guard.load(std::sync::atomic::Ordering::SeqCst) { return; }
+                if !guard.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
                 let _ = editor_find2.try_update(|e| {
                     e.find(&query);
                 });
@@ -1089,7 +1097,9 @@ pub fn NativeEditor(
         let rt_fn3 = render_tick;
         let guard = bridge_alive.clone();
         let find_next_clos = wasm_bindgen::closure::Closure::<dyn Fn()>::new(move || {
-                if !guard.load(std::sync::atomic::Ordering::SeqCst) { return; }
+            if !guard.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
             let _ = editor_fn3.try_update(|e| {
                 e.find_next();
             });
@@ -1105,7 +1115,9 @@ pub fn NativeEditor(
         let rt_fn4 = render_tick;
         let guard = bridge_alive.clone();
         let find_prev_clos = wasm_bindgen::closure::Closure::<dyn Fn()>::new(move || {
-                if !guard.load(std::sync::atomic::Ordering::SeqCst) { return; }
+            if !guard.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
             let _ = editor_fn4.try_update(|e| {
                 e.find_previous();
             });

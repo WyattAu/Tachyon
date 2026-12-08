@@ -9,29 +9,9 @@ use crate::types::Notification;
 use lepticons::{Icon, LucideGlyph};
 use leptos::prelude::*;
 use leptos_router::hooks::use_navigate;
+use tachyon_humanize::format_relative_time;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
-
-fn format_notification_time(timestamp: &str) -> String {
-    let dt = chrono::DateTime::parse_from_rfc3339(timestamp);
-    let Ok(past) = dt else {
-        return timestamp.split('T').next().unwrap_or("Unknown").to_string();
-    };
-    let now = chrono::Utc::now();
-    let duration = now.signed_duration_since(past.with_timezone(&chrono::Utc));
-
-    if duration.num_seconds() < 60 {
-        "just now".to_string()
-    } else if duration.num_minutes() < 60 {
-        format!("{}m ago", duration.num_minutes())
-    } else if duration.num_hours() < 24 {
-        format!("{}h ago", duration.num_hours())
-    } else if duration.num_days() < 7 {
-        format!("{}d ago", duration.num_days())
-    } else {
-        past.format("%b %d").to_string()
-    }
-}
 
 /// App shell component with sidebar and main content area
 #[component]
@@ -470,7 +450,7 @@ where
                                                             let title = n.title.clone();
                                                             let body = n.body.clone().unwrap_or_default();
                                                             let truncated = if body.len() > 60 { format!("{}...", &body.chars().take(60).collect::<String>()) } else { body };
-                                                            let time = format_notification_time(&n.created_at);
+                                                            let time = format_relative_time(&n.created_at);
                                                             let is_read = n.read;
                                                             let fetch_ref = fetch_for_all;
                                                             view! {

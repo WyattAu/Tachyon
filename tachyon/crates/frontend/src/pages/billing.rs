@@ -93,10 +93,14 @@ pub fn BillingPage() -> impl IntoView {
 
                 match fetch_plans().await {
                     Ok(p) => {
-                        web_sys::console::log_1(&format!("[billing] plans ok n={}", p.plans.len()).into());
+                        web_sys::console::log_1(
+                            &format!("[billing] plans ok n={}", p.plans.len()).into(),
+                        );
                         set_plans.set(p.plans);
                     }
-                    Err(e) => web_sys::console::error_1(&format!("[billing] plans fetch failed: {}", e).into()),
+                    Err(e) => web_sys::console::error_1(
+                        &format!("[billing] plans fetch failed: {}", e).into(),
+                    ),
                 }
 
                 if let Ok(sub) = fetch_subscription("default").await {
@@ -109,10 +113,18 @@ pub fn BillingPage() -> impl IntoView {
 
                 match fetch_usage("default").await {
                     Ok(u) => {
-                        web_sys::console::log_1(&format!("[billing] usage ok plan={} docs={}", u.usage.plan, u.usage.documents_total).into());
+                        web_sys::console::log_1(
+                            &format!(
+                                "[billing] usage ok plan={} docs={}",
+                                u.usage.plan, u.usage.documents_total
+                            )
+                            .into(),
+                        );
                         set_usage.set(Some(u));
                     }
-                    Err(e) => web_sys::console::error_1(&format!("[billing] usage fetch failed: {}", e).into()),
+                    Err(e) => web_sys::console::error_1(
+                        &format!("[billing] usage fetch failed: {}", e).into(),
+                    ),
                 }
 
                 set_loading.set(false);
