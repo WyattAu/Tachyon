@@ -28,29 +28,11 @@ impl CacheInner {
     /// Rebuilds the recency policy keeping only keys accepted by `keep`,
     /// preserving the existing most-recent-first order.
     ///
-    /// `lru-policy` 0.1.0 exposes no removal API, so explicit removals pay one
-    /// O(n) rebuild instead of leaking stale keys into the policy.
-    fn retain_recency(&mut self, keep: impl Fn(&CacheKey) -> bool) {
-        let capacity = self.recency.capacity();
-        let remaining: Vec<CacheKey> = self
-            .recency
-            .iter_recency()
-            .filter(|key| keep(key))
-            .cloned()
-            .collect();
-        let mut recency = Lru::with_capacity(capacity);
-        for key in remaining.into_iter().rev() {
-            recency.touch(key);
-        }
-        self.recency = recency;
-    }
 
     /// Removes a key from both the value map and the recency policy.
     fn remove(&mut self, key: &CacheKey) -> Option<CacheEntry> {
         let removed = self.entries.remove(key);
-        if removed.is_some() && self.recency.contains(key) {
-            self.retain_recency(|tracked| tracked != key);
-        }
+        self.recency.remove(key);
         removed
     }
 
@@ -62,14 +44,15 @@ impl CacheInner {
         }
         let before = self.entries.len();
         self.entries.retain(|key, _| !doomed.contains(key));
-        let removed = before - self.entries.len();
-        self.retain_recency(|tracked| !doomed.contains(tracked));
-        removed
+        for key in &doomed {
+            self.recency.remove(key);
+        }
+        before - self.entries.len()
     }
 
     fn clear(&mut self) {
         self.entries.clear();
-        self.recency = Lru::with_capacity(self.recency.capacity());
+        self.recency.clear();
     }
 }
 
