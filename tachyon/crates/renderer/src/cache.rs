@@ -5,16 +5,79 @@
 
 use crate::error::RendererResult;
 use crate::types::{CacheConfig, CacheEntry, CacheKey, CacheStats};
-use lru::LruCache;
+use lru_policy::Lru;
 use parking_lot::RwLock;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tracing::{debug, trace};
+
+/// Cache storage: the value map plus the recency policy that orders its keys.
+struct CacheInner {
+    entries: HashMap<CacheKey, CacheEntry>,
+    recency: Lru<CacheKey>,
+}
+
+impl CacheInner {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            recency: Lru::with_capacity(capacity),
+        }
+    }
+
+    /// Rebuilds the recency policy keeping only keys accepted by `keep`,
+    /// preserving the existing most-recent-first order.
+    ///
+    /// `lru-policy` 0.1.0 exposes no removal API, so explicit removals pay one
+    /// O(n) rebuild instead of leaking stale keys into the policy.
+    fn retain_recency(&mut self, keep: impl Fn(&CacheKey) -> bool) {
+        let capacity = self.recency.capacity();
+        let remaining: Vec<CacheKey> = self
+            .recency
+            .iter_recency()
+            .filter(|key| keep(key))
+            .cloned()
+            .collect();
+        let mut recency = Lru::with_capacity(capacity);
+        for key in remaining.into_iter().rev() {
+            recency.touch(key);
+        }
+        self.recency = recency;
+    }
+
+    /// Removes a key from both the value map and the recency policy.
+    fn remove(&mut self, key: &CacheKey) -> Option<CacheEntry> {
+        let removed = self.entries.remove(key);
+        if removed.is_some() && self.recency.contains(key) {
+            self.retain_recency(|tracked| tracked != key);
+        }
+        removed
+    }
+
+    /// Removes several keys, rebuilding the recency policy at most once.
+    fn remove_many(&mut self, keys: Vec<CacheKey>) -> usize {
+        let doomed: HashSet<CacheKey> = keys.into_iter().collect();
+        if doomed.is_empty() {
+            return 0;
+        }
+        let before = self.entries.len();
+        self.entries.retain(|key, _| !doomed.contains(key));
+        let removed = before - self.entries.len();
+        self.retain_recency(|tracked| !doomed.contains(tracked));
+        removed
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.recency = Lru::with_capacity(self.recency.capacity());
+    }
+}
 
 /// LRU cache for storing rendered documents
 #[derive(Clone)]
 pub struct RenderCache {
     /// Inner cache storage
-    inner: Arc<RwLock<LruCache<CacheKey, CacheEntry>>>,
+    inner: Arc<RwLock<CacheInner>>,
 
     /// Cache configuration
     config: CacheConfig,
@@ -31,10 +94,9 @@ impl RenderCache {
 
     /// Create a new render cache with custom configuration
     pub fn with_config(config: CacheConfig) -> Self {
-        let capacity = std::num::NonZeroUsize::new(config.max_entries.max(1))
-            .unwrap_or(std::num::NonZeroUsize::MIN);
+        let capacity = config.max_entries.max(1);
 
-        let inner = LruCache::new(capacity);
+        let inner = CacheInner::with_capacity(capacity);
 
         Self {
             inner: Arc::new(RwLock::new(inner)),
@@ -55,33 +117,41 @@ impl RenderCache {
     pub fn get(&self, key: &CacheKey) -> RendererResult<Option<CacheEntry>> {
         let mut inner = self.inner.write();
 
-        if let Some(entry) = inner.get_mut(key) {
-            // Check if entry has expired
-            if entry.is_expired() {
-                trace!("Cache entry expired: {:?}", key);
-                inner.pop(key);
-                if self.config.enable_stats {
-                    self.stats.write().increment_miss();
-                }
-                return Ok(None);
-            }
-
-            // Update last accessed timestamp
-            entry.touch();
-
-            if self.config.enable_stats {
-                self.stats.write().increment_hit();
-            }
-
-            trace!("Cache hit: {:?}", key);
-            Ok(Some(entry.clone()))
-        } else {
+        if !inner.entries.contains_key(key) {
             trace!("Cache miss: {:?}", key);
             if self.config.enable_stats {
                 self.stats.write().increment_miss();
             }
-            Ok(None)
+            return Ok(None);
         }
+
+        // Reading is a use: move the key to most-recent. A full policy can
+        // only evict here if the key was missing from the policy.
+        if let Some(evicted) = inner.recency.touch(key.clone()) {
+            inner.entries.remove(&evicted);
+        }
+
+        // Check if entry has expired
+        if inner.entries.get(key).is_some_and(CacheEntry::is_expired) {
+            trace!("Cache entry expired: {:?}", key);
+            inner.remove(key);
+            if self.config.enable_stats {
+                self.stats.write().increment_miss();
+            }
+            return Ok(None);
+        }
+
+        // Update last accessed timestamp
+        let entry = inner.entries.get_mut(key).expect("checked above");
+        entry.touch();
+        let entry = entry.clone();
+
+        if self.config.enable_stats {
+            self.stats.write().increment_hit();
+        }
+
+        trace!("Cache hit: {:?}", key);
+        Ok(Some(entry))
     }
 
     /// Insert a value into the cache
@@ -92,18 +162,21 @@ impl RenderCache {
         entry.ttl_seconds = ttl;
 
         let mut inner = self.inner.write();
-        let previous_size = inner.len();
+        let previous_size = inner.entries.len();
 
-        inner.put(key.clone(), entry);
+        if let Some(evicted) = inner.recency.touch(key.clone()) {
+            inner.entries.remove(&evicted);
+        }
+        inner.entries.insert(key.clone(), entry);
 
         // Update stats if evicted
-        if self.config.enable_stats && inner.len() < previous_size {
+        if self.config.enable_stats && inner.entries.len() < previous_size {
             self.stats.write().increment_eviction();
         }
 
         // Update current entries count
         if self.config.enable_stats {
-            self.stats.write().current_entries = inner.len();
+            self.stats.write().current_entries = inner.entries.len();
         }
 
         debug!("Cache insert: {:?}", key);
@@ -113,12 +186,12 @@ impl RenderCache {
     /// Remove a value from the cache
     pub fn remove(&self, key: &CacheKey) -> RendererResult<bool> {
         let mut inner = self.inner.write();
-        let removed = inner.pop(key).is_some();
+        let removed = inner.remove(key).is_some();
 
         if removed {
             debug!("Cache remove: {:?}", key);
             if self.config.enable_stats {
-                self.stats.write().current_entries = inner.len();
+                self.stats.write().current_entries = inner.entries.len();
             }
         }
 
@@ -128,11 +201,10 @@ impl RenderCache {
     /// Check if a key exists in the cache
     pub fn contains(&self, key: &CacheKey) -> bool {
         let inner = self.inner.read();
-        if let Some(entry) = inner.peek(key) {
-            !entry.is_expired()
-        } else {
-            false
-        }
+        inner
+            .entries
+            .get(key)
+            .is_some_and(|entry| !entry.is_expired())
     }
 
     /// Invalidate all cache entries for a specific document
@@ -141,21 +213,16 @@ impl RenderCache {
         document_id: &tachyon_core::id::DocumentId,
     ) -> RendererResult<usize> {
         let mut inner = self.inner.write();
-        let mut count = 0;
         let keys_to_remove: Vec<CacheKey> = inner
-            .iter()
-            .filter(|(k, _)| &k.document_id == document_id)
-            .map(|(k, _)| k.clone())
+            .entries
+            .keys()
+            .filter(|k| &k.document_id == document_id)
+            .cloned()
             .collect();
-
-        for key in keys_to_remove {
-            if inner.pop(&key).is_some() {
-                count += 1;
-            }
-        }
+        let count = inner.remove_many(keys_to_remove);
 
         if self.config.enable_stats {
-            self.stats.write().current_entries = inner.len();
+            self.stats.write().current_entries = inner.entries.len();
         }
 
         debug!(
@@ -169,6 +236,7 @@ impl RenderCache {
     pub fn clear(&self) -> RendererResult<()> {
         let mut inner = self.inner.write();
         inner.clear();
+        drop(inner);
 
         if self.config.enable_stats {
             let mut stats = self.stats.write();
@@ -182,12 +250,12 @@ impl RenderCache {
 
     /// Get the current size of the cache
     pub fn len(&self) -> usize {
-        self.inner.read().len()
+        self.inner.read().entries.len()
     }
 
     /// Check if the cache is empty
     pub fn is_empty(&self) -> bool {
-        self.inner.read().is_empty()
+        self.inner.read().entries.is_empty()
     }
 
     /// Get cache statistics
@@ -203,21 +271,16 @@ impl RenderCache {
     /// Clean up expired entries
     pub fn cleanup_expired(&self) -> RendererResult<usize> {
         let mut inner = self.inner.write();
-        let mut count = 0;
         let keys_to_remove: Vec<CacheKey> = inner
+            .entries
             .iter()
             .filter(|(_, e)| e.is_expired())
             .map(|(k, _)| k.clone())
             .collect();
-
-        for key in keys_to_remove {
-            if inner.pop(&key).is_some() {
-                count += 1;
-            }
-        }
+        let count = inner.remove_many(keys_to_remove);
 
         if self.config.enable_stats {
-            self.stats.write().current_entries = inner.len();
+            self.stats.write().current_entries = inner.entries.len();
         }
 
         if count > 0 {
@@ -227,17 +290,18 @@ impl RenderCache {
         Ok(count)
     }
 
-    /// Get all keys in the cache
+    /// Get all keys in the cache, most recently used first
     pub fn keys(&self) -> Vec<CacheKey> {
-        self.inner.read().iter().map(|(k, _)| k.clone()).collect()
+        self.inner.read().recency.iter_recency().cloned().collect()
     }
 
-    /// Get all entries in the cache
+    /// Get all entries in the cache, most recently used first
     pub fn entries(&self) -> Vec<(CacheKey, CacheEntry)> {
-        self.inner
-            .read()
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
+        let inner = self.inner.read();
+        inner
+            .recency
+            .iter_recency()
+            .filter_map(|k| inner.entries.get(k).map(|v| (k.clone(), v.clone())))
             .collect()
     }
 }
