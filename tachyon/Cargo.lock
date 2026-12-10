@@ -6045,6 +6045,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lru-policy"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a620a5d07efed079d0044ed448d4f3b2b180b5ac7a06b0948cb7facc4f65cf24"
+dependencies = [
+ "hashbrown 0.17.1",
+]
+
+[[package]]
 name = "lru-slab"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10545,7 +10554,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "docs-pipeline",
- "lru 0.12.5",
+ "lru-policy",
  "minijinja",
  "parking_lot",
  "serde",
@@ -10610,6 +10619,7 @@ dependencies = [
  "jsonwebtoken 9.3.1",
  "ldap3",
  "lettre",
+ "lru-policy",
  "metrics",
  "metrics-exporter-prometheus",
  "pretty_assertions",

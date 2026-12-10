@@ -156,7 +156,7 @@ mod tests {
         assert!(
             result.content.contains(r#"class="language-json""#),
             "Expected code block to have class=\"language-json\", got: {}",
-            &result.content
+            result.content
         );
     }
 }
