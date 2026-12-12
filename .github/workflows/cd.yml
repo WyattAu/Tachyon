@@ -64,6 +64,9 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
+permissions:
+  contents: read
+
 jobs:
   # ===========================================================================
   # Determine what to do based on trigger
@@ -71,6 +74,7 @@ jobs:
   prepare:
     name: Prepare
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       version: ${{ steps.version.outputs.version }}
       is_tag: ${{ steps.version.outputs.is_tag }}
@@ -168,6 +172,7 @@ jobs:
   docker-server:
     name: Build & Push Server Image
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: prepare
     if: needs.prepare.outputs.should_build_images == 'true'
     permissions:
@@ -219,6 +224,7 @@ jobs:
   docker-frontend:
     name: Build & Push Frontend Image
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: prepare
     if: needs.prepare.outputs.should_build_images == 'true'
     permissions:
@@ -273,6 +279,7 @@ jobs:
   frontend-wasm:
     name: Build WASM Frontend
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: prepare
     if: needs.prepare.outputs.should_build_frontend == 'true'
     steps:
@@ -314,6 +321,7 @@ jobs:
   deploy-staging:
     name: Deploy to Staging
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: [prepare, docker-server, docker-frontend]
     if: |
       always() &&
@@ -465,6 +473,7 @@ jobs:
   deploy-production:
     name: Deploy to Production
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: [prepare, docker-server, docker-frontend, deploy-staging]
     if: |
       always() &&
