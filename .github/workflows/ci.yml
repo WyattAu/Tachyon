@@ -315,6 +315,9 @@ jobs:
   docker-build:
     name: Docker Build
     runs-on: ubuntu-latest
+    permissions:
+      packages: write
+      contents: read
     timeout-minutes: 30
     needs: [build, build-frontend]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
