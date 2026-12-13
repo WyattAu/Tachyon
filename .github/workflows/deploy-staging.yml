@@ -78,8 +78,10 @@ jobs:
     steps:
       - name: Check prerequisites
         id: check
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
         run: |
-          if [ -z "${{ secrets.STAGING_HOST }}" ]; then
+          if [ -z "${STAGING_HOST}" ]; then
             echo "STAGING_HOST secret not configured - skipping deployment"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
@@ -136,8 +138,10 @@ jobs:
     steps:
       - name: Check prerequisites
         id: check
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
         run: |
-          if [ -z "${{ secrets.STAGING_HOST }}" ]; then
+          if [ -z "${STAGING_HOST}" ]; then
             echo "STAGING_HOST secret not configured - skipping health check"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
@@ -146,11 +150,13 @@ jobs:
 
       - name: Check /health endpoint
         if: steps.check.outputs.skip != 'true'
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
         run: |
           MAX_RETRIES=10
           RETRY_INTERVAL=5
           for i in $(seq 1 $MAX_RETRIES); do
-            if curl -sf "https://${{ secrets.STAGING_HOST }}/health" | jq -e '.status == "healthy"' >/dev/null 2>&1; then
+            if curl -sf "https://${STAGING_HOST}/health" | jq -e '.status == "healthy"' >/dev/null 2>&1; then
               echo "Health check passed (attempt $i)"
               exit 0
             fi
