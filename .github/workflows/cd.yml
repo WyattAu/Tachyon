@@ -333,6 +333,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
+      packages: write
     steps:
       - name: Check prerequisites
         id: check
@@ -492,6 +493,8 @@ jobs:
     permissions:
       contents: read
       statuses: write
+      contents: write
+      packages: write
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 

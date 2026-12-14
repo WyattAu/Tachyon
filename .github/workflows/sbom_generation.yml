@@ -108,6 +108,7 @@ jobs:
     needs: [rust-sbom, docker-sbom]
     permissions:
       contents: read
+      contents: write
 
     steps:
       - name: Checkout code
