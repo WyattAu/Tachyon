@@ -12,6 +12,7 @@ salting = { path = "../../salting" }
 tokenkit = { path = "../../tokenkit" }
 cryptkit = { path = "../../cryptkit" }
 media-kit = { path = "../../media-kit", features = ["webp-lossy"] }
+lru-policy = "0.1.1"
 
 # Async Runtime
 tokio = { version = "1", features = ["full"] }

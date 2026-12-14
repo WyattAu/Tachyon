@@ -1,8 +1,8 @@
 #![allow(dead_code)]
 
 use dashmap::DashMap;
-use std::sync::Arc;
-use std::time::Instant;
+use lru_policy::Lru;
+use std::sync::{Arc, Mutex};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 use yrs::{Doc, GetString, ReadTxn, StateVector, Text, TextRef, Transact};
@@ -15,7 +15,8 @@ pub(crate) struct CrdtDocument {
 #[derive(Clone)]
 pub struct CrdtDocumentManager {
     documents: DashMap<String, Arc<CrdtDocument>>,
-    last_accessed: DashMap<String, Instant>,
+    /// Recency order over the document ids; eviction victims come from here.
+    recency: Arc<Mutex<Lru<String>>>,
     dirty: DashMap<String, bool>,
     max_documents: usize,
     pool: Option<sqlx::PgPool>,
@@ -27,9 +28,11 @@ impl CrdtDocumentManager {
     }
 
     pub fn with_max_documents(max_documents: usize) -> Self {
+        // Capacity 0 used to behave as capacity 1 (evict nothing, then insert).
+        let capacity = max_documents.max(1);
         Self {
             documents: DashMap::new(),
-            last_accessed: DashMap::new(),
+            recency: Arc::new(Mutex::new(Lru::with_capacity(capacity))),
             dirty: DashMap::new(),
             max_documents,
             pool: None,
@@ -38,11 +41,12 @@ impl CrdtDocumentManager {
 
     /// Create a manager with a database pool for persistence.
     pub fn with_pool(pool: sqlx::PgPool) -> Self {
+        let max_documents = Self::default_max_documents();
         Self {
             documents: DashMap::new(),
-            last_accessed: DashMap::new(),
+            recency: Arc::new(Mutex::new(Lru::with_capacity(max_documents.max(1)))),
             dirty: DashMap::new(),
-            max_documents: Self::default_max_documents(),
+            max_documents,
             pool: Some(pool),
         }
     }
@@ -61,30 +65,28 @@ impl CrdtDocumentManager {
 
     #[allow(private_interfaces)]
     pub fn get_or_create(&self, document_id: &str) -> Arc<CrdtDocument> {
-        self.touch_access(document_id);
         if let Some(entry) = self.documents.get(document_id) {
-            return entry.value().clone();
-        }
-        if self.documents.len() >= self.max_documents {
-            self.evict_lru();
+            let document = entry.value().clone();
+            drop(entry);
+            self.touch_and_evict(document_id);
+            return document;
         }
         let doc = Doc::new();
         let text = doc.get_or_insert_text("content");
         let arc = Arc::new(CrdtDocument { doc, text });
         self.documents.insert(document_id.to_string(), arc.clone());
-        self.touch_access(document_id);
+        self.touch_and_evict(document_id);
         arc
     }
 
     /// Get or create a document, loading persisted state from the database if available.
     #[allow(private_interfaces)]
     pub async fn get_or_load(&self, document_id: &str) -> Arc<CrdtDocument> {
-        self.touch_access(document_id);
         if let Some(entry) = self.documents.get(document_id) {
-            return entry.value().clone();
-        }
-        if self.documents.len() >= self.max_documents {
-            self.evict_lru();
+            let document = entry.value().clone();
+            drop(entry);
+            self.touch_and_evict(document_id);
+            return document;
         }
 
         let doc = Doc::new();
@@ -136,51 +138,55 @@ impl CrdtDocumentManager {
 
         let arc = Arc::new(CrdtDocument { doc, text });
         self.documents.insert(document_id.to_string(), arc.clone());
-        self.touch_access(document_id);
+        self.touch_and_evict(document_id);
         arc
     }
 
-    fn touch_access(&self, document_id: &str) {
-        self.last_accessed
-            .insert(document_id.to_string(), Instant::now());
+    /// Records an access, returning the least-recently-used id when the
+    /// recency policy was already full.
+    fn touch_access(&self, document_id: &str) -> Option<String> {
+        let mut recency = self
+            .recency
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        recency.touch(document_id.to_string())
     }
 
-    fn evict_lru(&self) {
-        let lru_key = self
-            .last_accessed
-            .iter()
-            .min_by_key(|entry| *entry.value())
-            .map(|entry| entry.key().clone());
-        if let Some(key) = lru_key {
-            // Try to persist before evicting
-            if let Some(pool) = &self.pool
-                && let Some(doc_arc) = self.documents.get(&key)
-            {
-                let state = {
-                    let txn = doc_arc.doc.transact();
-                    let sv = txn.state_vector();
-                    txn.encode_state_as_update_v1(&sv)
-                };
-                let pool = pool.clone();
-                let key_clone = key.clone();
-                // Spawn a fire-and-forget save task
-                tokio::spawn(async move {
-                    if let Ok(uuid) = uuid::Uuid::parse_str(&key_clone) {
-                        let sv_empty = StateVector::default();
-                        let _ = tachyon_database::crdt::upsert_crdt_state(
-                            &pool,
-                            uuid,
-                            &sv_empty.encode_v1(),
-                            &state,
-                        )
-                        .await;
-                        tracing::debug!("Persisted CRDT state for evicted document {}", key_clone);
-                    }
-                });
-            }
-            self.documents.remove(&key);
-            self.last_accessed.remove(&key);
+    /// Records an access and evicts whatever the recency policy dropped.
+    fn touch_and_evict(&self, document_id: &str) {
+        if let Some(evicted) = self.touch_access(document_id) {
+            self.evict_document(&evicted);
         }
+    }
+
+    fn evict_document(&self, key: &str) {
+        // Try to persist before evicting
+        if let Some(pool) = &self.pool
+            && let Some(doc_arc) = self.documents.get(key)
+        {
+            let state = {
+                let txn = doc_arc.doc.transact();
+                let sv = txn.state_vector();
+                txn.encode_state_as_update_v1(&sv)
+            };
+            let pool = pool.clone();
+            let key_clone = key.to_string();
+            // Spawn a fire-and-forget save task
+            tokio::spawn(async move {
+                if let Ok(uuid) = uuid::Uuid::parse_str(&key_clone) {
+                    let sv_empty = StateVector::default();
+                    let _ = tachyon_database::crdt::upsert_crdt_state(
+                        &pool,
+                        uuid,
+                        &sv_empty.encode_v1(),
+                        &state,
+                    )
+                    .await;
+                    tracing::debug!("Persisted CRDT state for evicted document {}", key_clone);
+                }
+            });
+        }
+        self.documents.remove(key);
     }
 
     /// Flush a specific document's state to the database.
@@ -288,7 +294,13 @@ impl CrdtDocumentManager {
 
     pub fn clear(&self) {
         self.documents.clear();
-        self.last_accessed.clear();
+        {
+            let mut recency = self
+                .recency
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *recency = Lru::with_capacity(self.max_documents.max(1));
+        }
         self.dirty.clear();
     }
 

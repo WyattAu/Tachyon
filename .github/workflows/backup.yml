@@ -15,6 +15,9 @@ concurrency:
   group: backup-${{ inputs.environment || 'scheduled' }}
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   backup-database:
     name: Backup Database

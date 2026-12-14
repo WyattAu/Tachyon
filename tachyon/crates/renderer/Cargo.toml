@@ -31,7 +31,7 @@ minijinja = { version = "2", features = [
 ] }
 
 # Caching
-lru = ">=0.12.5, <0.13"
+lru-policy = { workspace = true }
 parking_lot = "0.12"
 
 # Hashing

@@ -106,6 +106,7 @@ ldap3 = { version = "0.12", default-features = false, features = ["tls-rustls-ri
 # CRDT
 yrs = { workspace = true }
 dashmap = { workspace = true }
+lru-policy = { workspace = true }
 
 # XML parsing (SAML)
 quick-xml = "0.41"

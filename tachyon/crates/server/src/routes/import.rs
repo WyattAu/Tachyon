@@ -527,7 +527,7 @@ pub async fn notion_oauth_callback(
     // Redirect to frontend with success
     let redirect_url = format!(
         "{}/settings/import?notion=connected&workspace={}",
-        &base_url, token.workspace_id
+        base_url, token.workspace_id
     );
 
     Redirect::temporary(&redirect_url).into_response()

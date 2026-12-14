@@ -64,6 +64,9 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
+permissions:
+  contents: read
+
 jobs:
   # ===========================================================================
   # Determine what to do based on trigger
@@ -71,6 +74,7 @@ jobs:
   prepare:
     name: Prepare
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       version: ${{ steps.version.outputs.version }}
       is_tag: ${{ steps.version.outputs.is_tag }}
@@ -168,6 +172,7 @@ jobs:
   docker-server:
     name: Build & Push Server Image
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: prepare
     if: needs.prepare.outputs.should_build_images == 'true'
     permissions:
@@ -219,6 +224,7 @@ jobs:
   docker-frontend:
     name: Build & Push Frontend Image
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: prepare
     if: needs.prepare.outputs.should_build_images == 'true'
     permissions:
@@ -273,6 +279,7 @@ jobs:
   frontend-wasm:
     name: Build WASM Frontend
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: prepare
     if: needs.prepare.outputs.should_build_frontend == 'true'
     steps:
@@ -314,6 +321,7 @@ jobs:
   deploy-staging:
     name: Deploy to Staging
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: [prepare, docker-server, docker-frontend]
     if: |
       always() &&
@@ -325,6 +333,7 @@ jobs:
     permissions:
       contents: read
       statuses: write
+      packages: write
     steps:
       - name: Check prerequisites
         id: check
@@ -399,8 +408,10 @@ jobs:
 
       - name: Smoke tests (health check)
         if: steps.check.outputs.skip != 'true'
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
         run: |
-          STAGING_HOST="${{ secrets.STAGING_HOST }}"
+          STAGING_HOST="${STAGING_HOST}"
           MAX_RETRIES=30
           RETRY_INTERVAL=5
 
@@ -422,8 +433,10 @@ jobs:
 
       - name: Smoke tests (basic API call)
         if: steps.check.outputs.skip != 'true'
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
         run: |
-          STAGING_HOST="${{ secrets.STAGING_HOST }}"
+          STAGING_HOST="${STAGING_HOST}"
           curl -sf "https://${STAGING_HOST}/api/v1/health" | jq . || echo "API health endpoint returned non-JSON"
           HTTP_CODE=$(curl -sf -o /dev/null -w '%{http_code}' "https://${STAGING_HOST}/")
           if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 400 ]; then
@@ -449,11 +462,13 @@ jobs:
 
       - name: Notify deployment status
         if: steps.check.outputs.skip != 'true'
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
         run: |
-          if [ -n "${{ secrets.SLACK_WEBHOOK_URL }}" ]; then
+          if [ -n "${SLACK_WEBHOOK_URL}" ]; then
             STATUS="${{ job.status }}"
             VERSION="${{ needs.prepare.outputs.version }}"
-            curl -s -X POST "${{ secrets.SLACK_WEBHOOK_URL }}" \
+            curl -s -X POST "${SLACK_WEBHOOK_URL}" \
               -H 'Content-Type: application/json' \
               -d "{\"text\":\"Tachyon staging deployment ${STATUS}: version ${VERSION}\"}" \
               >/dev/null 2>&1 || true
@@ -465,6 +480,7 @@ jobs:
   deploy-production:
     name: Deploy to Production
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     needs: [prepare, docker-server, docker-frontend, deploy-staging]
     if: |
       always() &&
@@ -477,6 +493,8 @@ jobs:
     permissions:
       contents: read
       statuses: write
+      contents: write
+      packages: write
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
@@ -532,8 +550,10 @@ jobs:
             sleep 20
 
       - name: Smoke tests (health check)
+        env:
+          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
         run: |
-          PRODUCTION_HOST="${{ secrets.PRODUCTION_HOST }}"
+          PRODUCTION_HOST="${PRODUCTION_HOST}"
           MAX_RETRIES=30
           RETRY_INTERVAL=5
 
@@ -554,8 +574,10 @@ jobs:
           curl -sf "https://${PRODUCTION_HOST}/ready" | jq . || echo "Readiness check returned non-JSON (may not be implemented)"
 
       - name: Smoke tests (basic API call)
+        env:
+          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
         run: |
-          PRODUCTION_HOST="${{ secrets.PRODUCTION_HOST }}"
+          PRODUCTION_HOST="${PRODUCTION_HOST}"
           curl -sf "https://${PRODUCTION_HOST}/api/v1/health" | jq . || echo "API health endpoint returned non-JSON"
           HTTP_CODE=$(curl -sf -o /dev/null -w '%{http_code}' "https://${PRODUCTION_HOST}/")
           if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 400 ]; then
@@ -592,15 +614,17 @@ jobs:
 
       - name: Notify deployment status
         if: always()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
         run: |
-          if [ -n "${{ secrets.SLACK_WEBHOOK_URL }}" ]; then
+          if [ -n "${SLACK_WEBHOOK_URL}" ]; then
             STATUS="${{ job.status }}"
             VERSION="${{ needs.prepare.outputs.version }}"
             ROLLBACK=""
             if [[ "${{ needs.prepare.outputs.is_rollback }}" == "true" ]]; then
               ROLLBACK=" (ROLLBACK)"
             fi
-            curl -s -X POST "${{ secrets.SLACK_WEBHOOK_URL }}" \
+            curl -s -X POST "${SLACK_WEBHOOK_URL}" \
               -H 'Content-Type: application/json' \
               -d "{\"text\":\"Tachyon production deployment${ROLLBACK} ${STATUS}: version ${VERSION}\"}" \
               >/dev/null 2>&1 || true
